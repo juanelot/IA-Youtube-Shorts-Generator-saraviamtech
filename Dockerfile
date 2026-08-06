@@ -39,6 +39,18 @@ ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1
 
 WORKDIR /app
+
+# Bake the Whisper model into the image. Without this the first job pays a
+# multi-hundred-megabyte download while the user watches a progress bar stall.
+#
+# Deliberately ABOVE the source COPY: Docker invalidates every layer below a
+# changed one, so with this underneath, editing a single .py re-downloaded the
+# whole model on each rebuild. Only the model name can invalidate it now.
+ARG WHISPER_MODEL=small
+ENV LOCAL_WHISPER_MODEL=${WHISPER_MODEL} \
+    HF_HOME=/app/.cache/huggingface
+RUN python -c "from faster_whisper import WhisperModel; WhisperModel('${WHISPER_MODEL}', device='cpu', compute_type='int8')"
+
 COPY shorts_generator/ ./shorts_generator/
 COPY web/ ./web/
 COPY scripts/ ./scripts/
@@ -48,13 +60,6 @@ COPY main.py README.md ./
 # Fonts are committed, so a build needs no network for them. Fetch anyway when
 # the directory is empty (a shallow clone, or a future font added to the list).
 RUN python scripts/fetch_fonts.py || echo "font fetch skipped — using committed fonts"
-
-# Bake the Whisper model into the image. Without this the first job pays a
-# multi-hundred-megabyte download while the user watches a progress bar stall.
-ARG WHISPER_MODEL=small
-ENV LOCAL_WHISPER_MODEL=${WHISPER_MODEL} \
-    HF_HOME=/app/.cache/huggingface
-RUN python -c "from faster_whisper import WhisperModel; WhisperModel('${WHISPER_MODEL}', device='cpu', compute_type='int8')"
 
 # Fail the build if the image cannot actually render — cheaper to find here than
 # after a deploy. Needs no network, no API keys, no sample video.
