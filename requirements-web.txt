@@ -5,3 +5,11 @@
 fastapi>=0.115
 uvicorn[standard]>=0.30
 python-multipart>=0.0.9
+
+# Starlette is imported directly (SessionMiddleware in web/app.py), and its
+# session support needs itsdangerous — an optional extra Starlette does NOT pull
+# in on its own. It was present in the dev venv by accident, so the gap only
+# showed up on a clean install: the container crashed at import with
+# ModuleNotFoundError and the service never reached 1/1.
+starlette>=0.37
+itsdangerous>=2.0

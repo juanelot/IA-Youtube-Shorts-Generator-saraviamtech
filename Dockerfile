@@ -60,6 +60,14 @@ RUN python -c "from faster_whisper import WhisperModel; WhisperModel('${WHISPER_
 # after a deploy. Needs no network, no API keys, no sample video.
 RUN python scripts/test_render.py
 
+# The render gate never touches the web layer, so a missing web-only dependency
+# still shipped an image that built green and then crashed on every start
+# (itsdangerous, required by Starlette's SessionMiddleware). Importing the app
+# resolves the whole graph — middleware, routers, job store — in one line.
+RUN LOCAL_OUTPUT_DIR=/tmp/import-check python -c "import web.app" \
+    && rm -rf /tmp/import-check \
+    && echo "web app imports cleanly"
+
 ENV LOCAL_OUTPUT_DIR=/data \
     SHORTS_HOST=0.0.0.0 \
     SHORTS_PORT=8000 \
