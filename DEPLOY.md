@@ -1,159 +1,159 @@
-# Despliegue en VPS con Portainer + Traefik
+# Despliegue en VPS con Portainer + Traefik (Docker Swarm)
 
-Guía para publicar la app en un VPS que ya tiene Portainer y Traefik corriendo.
-Probado contra un Contabo Cloud VPS I SSD (6 vCPU / 12 GB RAM / 250 GB).
+Guía concreta para `iayoutube.saraviamtech.com` en el Contabo Cloud VPS I SSD
+(6 vCPU / 12 GB RAM / 250 GB), con la Traefik y la red `contabo` que ya tienes.
+
+> **Swarm ignora `build:`.** A diferencia de un `docker compose up`, un stack de
+> Swarm solo consume imágenes ya construidas. Por eso el paso 2 construye la
+> imagen en el VPS antes de desplegar el stack.
 
 ---
 
-## 1. Antes de empezar: datos que necesitas de tu servidor
+## 1. Prepara el DNS
 
-Estos tres valores dependen de cómo esté configurado **tu** Traefik, y el stack
-no puede adivinarlos. Sácalos así por SSH:
+Un registro `A` para `iayoutube.saraviamtech.com` apuntando a la IP del VPS.
+Compruébalo antes de seguir, o Let's Encrypt fallará al emitir el certificado:
 
 ```bash
-# Nombre de la red de Traefik (busca la que usa el contenedor de Traefik)
-docker network ls
-docker inspect traefik --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}'
-
-# Nombres del entrypoint HTTPS y del resolver de certificados
-docker inspect traefik --format '{{range .Config.Cmd}}{{println .}}{{end}}' | grep -E "entrypoint|certresolver|acme"
+dig +short iayoutube.saraviamtech.com
 ```
-
-Anota:
-
-| Dato | Valor típico | El tuyo |
-|---|---|---|
-| Red de Traefik | `traefik`, `proxy`, `web` | |
-| Entrypoint HTTPS | `websecure`, `https` | |
-| Cert resolver | `letsencrypt`, `myresolver` | |
-
-Además necesitas un **subdominio apuntando a la IP del VPS** (registro `A`),
-por ejemplo `shorts.tudominio.com`.
 
 ---
 
-## 2. Genera las credenciales
+## 2. Construye la imagen en el VPS
 
-En tu máquina local, dentro del proyecto:
+```bash
+ssh root@TU_IP
+
+git clone https://github.com/juanelot/IA-Youtube-Shorts-Generator-saraviamtech.git /root/iayoutube-src
+cd /root/iayoutube-src
+
+# El modelo de Whisper se hornea en la imagen; cambiarlo requiere reconstruir.
+docker build --build-arg WHISPER_MODEL=small -t iayoutube-shorts:latest .
+```
+
+Tarda **10-20 minutos**. Es normal: instala opencv y CTranslate2, descarga el
+modelo Whisper (~460 MB para `small`) y **ejecuta la suite de render como gate**.
+Si la imagen no puede generar un clip, el build se detiene ahí en vez de
+desplegar algo roto. Al final verás:
+
+```
+  [ok  ] codec is H.264
+  [ok  ] caption position matches within 3px — drift=0px
+All render checks passed.
+```
+
+---
+
+## 3. Crea el directorio de datos con los permisos correctos
+
+El contenedor corre como usuario sin privilegios (uid `10001`). Si el directorio
+del host pertenece a `root`, la app no podrá escribir y **todos los jobs
+fallarán al guardar**:
+
+```bash
+mkdir -p /root/iayoutube-data
+chown -R 10001:10001 /root/iayoutube-data
+```
+
+Ahí vivirán los clips, la caché de fuentes y transcripciones, los presets y las
+subidas. Sobrevive a redeploys y a reconstrucciones de la imagen.
+
+---
+
+## 4. Genera las credenciales de acceso
+
+**En tu máquina local**, dentro del proyecto:
 
 ```bash
 python scripts/hash_password.py --secret
 ```
 
-Te devuelve dos líneas. Guárdalas; van al paso 4.
+Devuelve dos líneas para el paso 5. La contraseña en claro nunca sale de tu
+equipo: al servidor solo llega el hash pbkdf2.
 
 ```
 SHORTS_PASSWORD_HASH=pbkdf2_sha256$240000$....
 SHORTS_SECRET_KEY=....
 ```
 
-La contraseña en claro nunca sale de tu máquina: al servidor solo llega el hash.
-**`SHORTS_SECRET_KEY` debe mantenerse estable** — si cambia, todas las sesiones
+`SHORTS_SECRET_KEY` **debe mantenerse estable**: si cambia, todas las sesiones
 se invalidan y hay que volver a entrar.
 
 ---
 
-## 3. Crea el stack en Portainer
+## 5. Crea el stack en Portainer
 
-**Stacks → Add stack → Repository**
+**Stacks → Add stack**, nombre `iayoutube`, y pega el contenido de
+[docker-compose.yml](docker-compose.yml) (o usa *Repository* apuntando al repo).
 
-| Campo | Valor |
-|---|---|
-| Name | `shorts-generator` |
-| Repository URL | `https://github.com/juanelot/IA-Youtube-Shorts-Generator-saraviamtech` |
-| Repository reference | `refs/heads/main` |
-| Compose path | `docker-compose.yml` |
-
-Si el repositorio es privado, activa **Authentication** y usa un Personal Access
-Token de GitHub con permiso `repo`.
-
----
-
-## 4. Variables de entorno del stack
-
-En la sección **Environment variables** de Portainer, añade (usa
-[.env.docker.example](.env.docker.example) como referencia completa):
+En **Environment variables** añade:
 
 ```
-APP_HOST=shorts.tudominio.com
-TRAEFIK_NETWORK=traefik
-TRAEFIK_ENTRYPOINT=websecure
-TRAEFIK_CERTRESOLVER=letsencrypt
+APP_HOST=iayoutube.saraviamtech.com
 
 SHORTS_USERNAME=admin
-SHORTS_PASSWORD_HASH=<el del paso 2>
-SHORTS_SECRET_KEY=<el del paso 2>
-SHORTS_COOKIE_SECURE=1
+SHORTS_PASSWORD_HASH=<el del paso 4>
+SHORTS_SECRET_KEY=<el del paso 4>
 
 LLM_PROVIDER=openai
-OPENAI_API_KEY=<tu clave>
+OPENAI_API_KEY=<tu clave NUEVA de OpenAI>
 OPENAI_MODEL=gpt-4o
 
 WHISPER_MODEL=small
 SHORTS_MAX_WORKERS=1
-MEMORY_LIMIT=6g
+CPU_LIMIT=4
+MEMORY_LIMIT=6G
 ```
 
-Pulsa **Deploy the stack**.
+> Usa las variables de entorno de Portainer, no pegues las claves dentro del
+> compose: el compose está en GitHub y cualquier clave escrita ahí queda
+> publicada. Si alguna clave se expone alguna vez, revócala y genera otra —
+> una `sk-proj-` filtrada se explota en minutos.
+
+**Deploy the stack.**
 
 ---
 
-## 5. Qué esperar del primer build
-
-El build tarda **10-20 minutos** en un VPS de 6 cores, y es normal: descarga
-PyTorch/CTranslate2 y opencv, baja el modelo de Whisper (~460 MB para `small`) y
-**ejecuta la suite de render como gate** — si la imagen no es capaz de generar un
-clip, el build falla ahí en vez de en producción.
-
-Verás en el log:
-
-```
-Building synthetic source in /tmp/shorts-test-...
-  [ok  ] codec is H.264
-  ...
-All render checks passed.
-```
-
-La imagen final pesa ~1.5 GB con `small`.
-
----
-
-## 6. Comprobaciones tras el deploy
+## 6. Comprueba
 
 ```bash
-# Salud del contenedor (debe decir healthy tras ~30 s)
-docker ps --filter name=shorts-generator
+# El servicio debe quedar en 1/1
+docker service ls | grep iayoutube
+
+# Logs de arranque
+docker service logs -f iayoutube_iayoutube
 
 # Diagnóstico del entorno dentro del contenedor
-docker exec shorts-generator python scripts/doctor.py
+docker exec $(docker ps -qf name=iayoutube) python scripts/doctor.py
 ```
 
-Y en el navegador: `https://shorts.tudominio.com` → pantalla de login.
+Y en el navegador: `https://iayoutube.saraviamtech.com` → pantalla de login.
 
 ---
 
 ## 7. El problema que sí vas a tener: YouTube bloquea IPs de datacenter
 
 `yt-dlp` funciona desde tu casa pero falla con frecuencia desde un VPS: YouTube
-detecta rangos de datacenter y responde con un desafío. **No es un bug del
+detecta rangos de datacenter y responde con un desafío. **No es un fallo del
 proyecto y no se arregla reintentando.**
 
-Por eso la UI tiene una pestaña **Subir archivo** junto a la de enlace: descargas
-el video en tu equipo y lo subes. Es el camino fiable.
+Por eso la UI tiene la pestaña **Subir archivo** junto a la de enlace: descargas
+el video en tu equipo y lo subes (con barra de progreso, hasta 4 GB). Es el
+camino fiable en un servidor.
 
-Si prefieres seguir usando enlaces, opciones por orden de esfuerzo:
+Alternativas si quieres seguir con enlaces, por orden de esfuerzo:
 
-1. **Cookies del navegador.** Exporta las cookies de YouTube desde tu equipo y
-   móntalas en el contenedor, luego pásalas a yt-dlp. Funciona un tiempo, hay
-   que renovarlas.
-2. **Proxy residencial.** Fiable pero de pago.
+1. **Cookies de YouTube** exportadas desde tu navegador y montadas en el
+   contenedor. Funciona un tiempo; hay que renovarlas.
+2. **Proxy residencial.** Fiable, de pago.
 3. **Subir el archivo.** Sin dependencias externas, siempre funciona.
 
 ---
 
-## 8. Rendimiento esperado en este VPS
+## 8. Rendimiento esperado
 
-Medido en un portátil (comparación orientativa; el VPS será 2-3× más lento):
+Medido en un portátil; el VPS compartido será 2-3× más lento:
 
 | Etapa | Local | VPS estimado |
 |---|---|---|
@@ -161,19 +161,17 @@ Medido en un portátil (comparación orientativa; el VPS será 2-3× más lento)
 | Whisper `small`, 15 min de audio | ~8 min | ~15-25 min |
 | Render por clip (45 s) | ~1-2 min | ~3-5 min |
 
-Como los jobs corren en segundo plano con progreso en vivo por SSE, la lentitud
-es tolerable: lanzas y vuelves. La transcripción se cachea, así que
-re-renderizar con otro estilo **no** repite ese coste.
+Los jobs corren en segundo plano con progreso en vivo por SSE: lanzas y vuelves.
+La transcripción se cachea, así que **re-renderizar con otro estilo o recorte no
+repite ese coste** — solo el render, que es la parte corta.
 
-`SHORTS_MAX_WORKERS=1` es el valor recomendado: los renders son CPU-bound y dos
-a la vez se estorban. Súbelo a `2` solo si vas a procesar videos distintos en
-paralelo.
+Si te resulta lento, reconstruye con `--build-arg WHISPER_MODEL=base`.
 
 ---
 
 ## 9. Gestión del disco
 
-250 GB dan de sobra, pero el consumo crece sin límite si no lo miras:
+250 GB dan de sobra, pero el consumo crece si no lo miras:
 
 | Artefacto | Tamaño típico |
 |---|---|
@@ -182,48 +180,56 @@ paralelo.
 | Clip renderizado | 2-8 MB |
 | Archivo subido | lo que pese el original |
 
-Todo vive en el volumen `shorts-data`. Para limpiar lo antiguo:
-
 ```bash
-# Ver consumo
-docker exec shorts-generator du -sh /data/cache /data/jobs /data/uploads
+du -sh /root/iayoutube-data/*
 
-# Borrar fuentes cacheadas de más de 30 días (los clips se conservan)
-docker exec shorts-generator find /data/cache -type f -mtime +30 -delete
+# Fuentes cacheadas de más de 30 días (los clips se conservan)
+find /root/iayoutube-data/cache -type f -mtime +30 -delete
 
-# Borrar subidas de más de 7 días
-docker exec shorts-generator find /data/uploads -type f -mtime +7 -delete
+# Subidas de más de 7 días
+find /root/iayoutube-data/uploads -type f -mtime +7 -delete
 ```
 
 ---
 
 ## 10. Actualizar
 
-Con el stack creado desde repositorio, Portainer tiene **Pull and redeploy**.
-Marca *Re-pull image and redeploy* para que reconstruya con el último commit.
+```bash
+cd /root/iayoutube-src
+git pull
+docker build --build-arg WHISPER_MODEL=small -t iayoutube-shorts:latest .
+docker service update --force --image iayoutube-shorts:latest iayoutube_iayoutube
+```
 
-El volumen `shorts-data` no se toca: clips, caché y presets sobreviven.
+`/root/iayoutube-data` no se toca: clips, caché, presets y ediciones sobreviven.
 
 ---
 
 ## Solución de problemas
 
-**El contenedor arranca pero Traefik da 404.**
-La red del stack no es la de Traefik. Verifica `TRAEFIK_NETWORK` con
-`docker network ls` y que la red esté declarada como `external`.
+**El servicio arranca pero Traefik da 404.**
+Los labels de Traefik en Swarm van bajo `deploy.labels`, no a nivel de servicio
+(este compose ya lo hace). Verifica también que el servicio esté en la red
+`contabo`: `docker service inspect iayoutube_iayoutube | grep -A5 Networks`.
+
+**Todos los jobs fallan al escribir.**
+Permisos del bind mount. Ejecuta `chown -R 10001:10001 /root/iayoutube-data`.
 
 **Login correcto pero vuelve a la pantalla de entrada.**
-La cookie es `Secure` y estás entrando por HTTP. Usa HTTPS, o pon
-`SHORTS_COOKIE_SECURE=0` para una prueba en LAN.
+La cookie es `Secure` y estás entrando por HTTP. Entra por HTTPS.
 
 **"Login is enabled but no password is configured".**
-Falta `SHORTS_PASSWORD_HASH`. Genéralo con `scripts/hash_password.py`.
+Falta `SHORTS_PASSWORD_HASH` en las variables del stack.
 
-**El primer job se queda en "transcribiendo" mucho rato.**
-Normal con `small` en CPU. Mira el progreso real en la barra: reporta segundos
-de audio procesados. Si quieres velocidad, baja a `WHISPER_MODEL=base`.
+**El certificado no se emite.**
+El DNS no resuelve todavía, o el `certresolver` no se llama
+`letsencryptresolver` en tu Traefik. Compruébalo:
+`docker service inspect traefik_traefik --format '{{json .Spec.TaskTemplate.ContainerSpec.Args}}'`
 
 **El build falla en `scripts/test_render.py`.**
 La imagen no puede renderizar — casi siempre falta `ffmpeg` o `libgl1`. El log
-del test dice qué comprobación falló. Es intencionado que el build se detenga
-ahí en vez de desplegar algo roto.
+dice qué comprobación falló. Es intencionado que el build pare ahí.
+
+**La subida de archivos grandes se corta.**
+Traefik no limita el cuerpo por defecto, pero si tienes un middleware
+`buffering` global, súbele `maxRequestBodyBytes` o excluye esta ruta.
