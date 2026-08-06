@@ -41,7 +41,15 @@ desplegar algo roto. Al final verás:
   [ok  ] codec is H.264
   [ok  ] caption position matches within 3px — drift=0px
 All render checks passed.
+  [ok  ] SessionMiddleware runs outside the login gate
+  [ok  ] GET / redirects instead of 500 — status=303 location=/login
+All web checks passed.
 ```
+
+Son **dos** suites: `test_render.py` prueba el pipeline de vídeo y `test_web.py`
+recorre el login con la autenticación activada. La segunda existe porque un
+equipo de desarrollo no tiene contraseña configurada y por tanto nunca ejecuta
+ese camino: dos fallos llegaron al VPS justamente por ahí.
 
 ---
 

@@ -43,14 +43,6 @@ STATIC_DIR = WEB_ROOT / "static"
 MAX_WORKERS = max(1, int(os.getenv("SHORTS_MAX_WORKERS", "1")))
 
 app = FastAPI(title="AI Shorts Generator", version="1.0.0")
-app.add_middleware(
-    SessionMiddleware,
-    secret_key=auth.config.secret_key,
-    session_cookie="shorts_session",
-    https_only=auth.config.cookie_secure,
-    same_site="lax",
-    max_age=60 * 60 * 24 * 30,
-)
 store = JobStore(max_workers=MAX_WORKERS)
 
 
@@ -67,6 +59,26 @@ async def require_login(request: Request, call_next):
     if request.url.path.startswith(("/api/", "/files/")):
         return JSONResponse({"detail": "authentication required"}, status_code=401)
     return RedirectResponse("/login", status_code=303)
+
+
+# Registered AFTER require_login on purpose. add_middleware() inserts at the
+# front of the stack, so the last one added is the OUTERMOST — and the session
+# has to be decoded before require_login reads request.session. With the two
+# swapped, request.session raises "SessionMiddleware must be installed" and every
+# protected page answers 500.
+#
+# That failure only appears once a password is configured: with auth disabled
+# require_login returns on its first line and never touches the session, so a
+# local run without SHORTS_PASSWORD_HASH looks perfectly healthy. Covered by
+# scripts/test_web.py so it cannot come back.
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=auth.config.secret_key,
+    session_cookie="shorts_session",
+    https_only=auth.config.cookie_secure,
+    same_site="lax",
+    max_age=60 * 60 * 24 * 30,
+)
 
 
 class LoginRequest(BaseModel):
