@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Entrar · AI Shorts Generator</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎬</text></svg>">
+<link rel="stylesheet" href="/app.css">
+<style>
+  body { display: grid; place-items: center; min-height: 100vh; }
+  .login-card {
+    width: min(370px, calc(100vw - 32px));
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 28px 26px;
+  }
+  .login-brand { text-align: center; margin-bottom: 22px; }
+  .login-brand .logo { font-size: 36px; display: block; }
+  .login-brand h1 { font-size: 18px; margin-top: 8px; }
+  .login-brand p { margin: 4px 0 0; font-size: 13px; color: var(--text-dim); }
+  .login-card form { display: flex; flex-direction: column; gap: 14px; }
+</style>
+</head>
+<body>
+<main class="login-card">
+  <div class="login-brand">
+    <span class="logo">🎬</span>
+    <h1>AI Shorts Generator</h1>
+    <p>Entra para generar y editar clips</p>
+  </div>
+
+  <form id="login-form">
+    <label class="field">
+      <span>Usuario</span>
+      <input type="text" id="username" autocomplete="username" autofocus required>
+    </label>
+    <label class="field">
+      <span>Contraseña</span>
+      <input type="password" id="password" autocomplete="current-password" required>
+    </label>
+    <button type="submit" id="submit" class="primary">Entrar</button>
+    <p id="error" class="error" hidden></p>
+  </form>
+</main>
+
+<script>
+'use strict';
+const form = document.getElementById('login-form');
+const errorBox = document.getElementById('error');
+const submit = document.getElementById('submit');
+
+form.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  errorBox.hidden = true;
+  submit.disabled = true;
+  try {
+    const response = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: document.getElementById('username').value,
+        password: document.getElementById('password').value,
+      }),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.detail || `HTTP ${response.status}`);
+    location.href = '/';
+  } catch (error) {
+    errorBox.textContent = String(error.message || error);
+    errorBox.hidden = false;
+    submit.disabled = false;
+    document.getElementById('password').select();
+  }
+});
+</script>
+</body>
+</html>

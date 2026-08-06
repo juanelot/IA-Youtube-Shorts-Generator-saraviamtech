@@ -1,0 +1,100 @@
+# Portainer stack for AI Shorts Generator, published through an existing Traefik.
+#
+# Deploy in Portainer:  Stacks -> Add stack -> Repository
+#   Repository URL:  https://github.com/juanelot/IA-Youtube-Shorts-Generator-saraviamtech
+#   Compose path:    docker-compose.yml
+#   Then fill the environment variables below (see .env.docker.example).
+#
+# Nothing is published on the host: Traefik reaches the container over its own
+# network, which is how it should be when a reverse proxy already terminates TLS.
+
+services:
+  shorts:
+    build:
+      context: .
+      args:
+        WHISPER_MODEL: ${WHISPER_MODEL:-small}
+    image: ${IMAGE_NAME:-shorts-generator}:${IMAGE_TAG:-latest}
+    container_name: ${CONTAINER_NAME:-shorts-generator}
+    restart: unless-stopped
+
+    environment:
+      # ── LLM ──────────────────────────────────────────────────────────────
+      LLM_PROVIDER: ${LLM_PROVIDER:-openai}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+
+      # ── transcription ────────────────────────────────────────────────────
+      # Must match the model baked into the image, or the first job downloads
+      # a second one at run time.
+      LOCAL_WHISPER_MODEL: ${WHISPER_MODEL:-small}
+      LOCAL_WHISPER_DEVICE: cpu
+
+      # ── storage ──────────────────────────────────────────────────────────
+      LOCAL_OUTPUT_DIR: /data
+
+      # ── auth ─────────────────────────────────────────────────────────────
+      # Generate the hash with: python scripts/hash_password.py
+      # Using the hash keeps the plain password out of Portainer and out of logs.
+      SHORTS_USERNAME: ${SHORTS_USERNAME:-admin}
+      SHORTS_PASSWORD_HASH: ${SHORTS_PASSWORD_HASH:-}
+      SHORTS_SECRET_KEY: ${SHORTS_SECRET_KEY:?set a long random value, or every restart logs you out}
+      SHORTS_COOKIE_SECURE: ${SHORTS_COOKIE_SECURE:-1}
+
+      # ── capacity ─────────────────────────────────────────────────────────
+      SHORTS_MAX_WORKERS: ${SHORTS_MAX_WORKERS:-1}
+      SHORTS_MAX_UPLOAD_MB: ${SHORTS_MAX_UPLOAD_MB:-4096}
+
+    volumes:
+      # Rendered clips, cached sources and transcripts. Survives redeploys.
+      - shorts-data:/data
+
+    networks:
+      - traefik
+      - default
+
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK:-traefik}
+
+      # Router
+      traefik.http.routers.shorts.rule: Host(`${APP_HOST:?set the domain, e.g. shorts.example.com}`)
+      traefik.http.routers.shorts.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
+      traefik.http.routers.shorts.tls: "true"
+      traefik.http.routers.shorts.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-letsencrypt}
+      traefik.http.routers.shorts.service: shorts
+
+      # Service
+      traefik.http.services.shorts.loadbalancer.server.port: "8000"
+
+      # Uploads can be gigabytes and renders take minutes; the default proxy
+      # timeouts would cut both off mid-flight.
+      traefik.http.middlewares.shorts-headers.headers.customrequestheaders.X-Forwarded-Proto: https
+      traefik.http.routers.shorts.middlewares: shorts-headers@docker
+
+    # 12 GB box: leave room for the OS and anything else on it. Whisper 'small'
+    # plus one render peaks around 3 GB.
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-6g}
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  shorts-data:
+    name: ${VOLUME_NAME:-shorts-data}
+
+networks:
+  # The network Traefik already runs on. It must exist; this stack does not
+  # create it.
+  traefik:
+    external: true
+    name: ${TRAEFIK_NETWORK:-traefik}
+  default:

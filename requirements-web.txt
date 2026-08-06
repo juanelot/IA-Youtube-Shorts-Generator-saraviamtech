@@ -1,0 +1,7 @@
+-r requirements-local.txt
+
+# Web UI (python -m web). The frontend has no build step, so Node is not needed
+# to run or deploy this.
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9

@@ -7,9 +7,9 @@ import os
 import re
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
-from typing import Optional
+from typing import Callable, Optional
 
-from ..config import LOCAL_OUTPUT_DIR
+from ..workspace import cache_dir, find_cached_source
 
 
 def _import_ytdlp():
@@ -83,42 +83,45 @@ def _resolve_local_path(source: str) -> Optional[str]:
     return None
 
 
-def _existing_download(out_dir: str, video_id: str) -> Optional[str]:
-    """Return a cached download path if we already have this YouTube id."""
-    for ext in (".mp4", ".mkv", ".webm"):
-        candidate = os.path.join(out_dir, f"source_{video_id}{ext}")
-        if os.path.exists(candidate):
-            return candidate
-    return None
+def download_youtube_local(
+    video_url: str,
+    fmt: str = "720",
+    out_dir: Optional[str] = None,
+    on_progress: Optional[Callable[[float, str], None]] = None,
+) -> str:
+    """Download a remote URL or return a local file path unchanged.
 
-
-def download_youtube_local(video_url: str, fmt: str = "720", out_dir: Optional[str] = None) -> str:
-    """Download a remote URL or return a local file path unchanged."""
+    Downloads land in the shared cache dir (not a job dir) so re-running the
+    pipeline on the same video never downloads twice. ``on_progress`` receives
+    (percent 0-100, message) if supplied.
+    """
     local_path = _resolve_local_path(video_url)
     if local_path:
         print(f"[download/local] using local file: {local_path}", flush=True)
         return local_path
 
     yt_dlp = _import_ytdlp()
-    out_dir = out_dir or LOCAL_OUTPUT_DIR
-    os.makedirs(out_dir, exist_ok=True)
+    target_dir = Path(out_dir) if out_dir else cache_dir()
+    target_dir.mkdir(parents=True, exist_ok=True)
 
     video_id = _extract_youtube_video_id(video_url)
     if video_id:
-        cached = _existing_download(out_dir, video_id)
+        cached = find_cached_source(video_id)
         if cached:
             print(f"[download/local] reusing cached download: {cached}", flush=True)
-            return cached
+            return str(cached)
 
-    print(f"[download/local] {video_url} @ {fmt}p → {out_dir}/", flush=True)
+    print(f"[download/local] {video_url} @ {fmt}p → {target_dir}/", flush=True)
     ydl_opts = {
         "format": _format_for(fmt),
-        "outtmpl": os.path.join(out_dir, "source_%(id)s.%(ext)s"),
+        "outtmpl": str(target_dir / "source_%(id)s.%(ext)s"),
         "merge_output_format": "mp4",
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,
     }
+    if on_progress is not None:
+        ydl_opts["progress_hooks"] = [_progress_hook(on_progress)]
 
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(video_url, download=True)
@@ -131,5 +134,23 @@ def download_youtube_local(video_url: str, fmt: str = "720", out_dir: Optional[s
                     path = stem + ext
                     break
 
+    if not os.path.exists(path):
+        raise RuntimeError(f"yt-dlp reported success but no file was written for {video_url}")
+
     print(f"[download/local] ready: {path}", flush=True)
     return path
+
+
+def _progress_hook(on_progress: Callable[[float, str], None]):
+    """Adapt yt-dlp's progress dict to a simple (percent, message) callback."""
+    def hook(status: dict) -> None:
+        if status.get("status") == "downloading":
+            total = status.get("total_bytes") or status.get("total_bytes_estimate") or 0
+            done = status.get("downloaded_bytes") or 0
+            percent = (done / total * 100.0) if total else 0.0
+            speed = status.get("speed") or 0
+            message = f"downloading {percent:.0f}%" + (f" at {speed / 1_000_000:.1f} MB/s" if speed else "")
+            on_progress(percent, message)
+        elif status.get("status") == "finished":
+            on_progress(100.0, "download finished, merging")
+    return hook

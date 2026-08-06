@@ -31,6 +31,27 @@ def main() -> int:
     parser.add_argument("--aspect-ratio", default="9:16", help="Output aspect ratio (default: 9:16)")
     parser.add_argument("--format", default="720", help="Source download resolution: 360 / 480 / 720 / 1080 (default: 720)")
     parser.add_argument("--language", default=None, help="Force Whisper language code, e.g. 'en' (default: auto-detect)")
+    parser.add_argument("--translate", default=None, help="Translate subtitles to this language, e.g. 'es' for Spanish (only works with --mode local)")
+    parser.add_argument(
+        "--clip-duration",
+        default=None,
+        help=(
+            "Clip duration mode. Examples:\n"
+            "  fixed:45        → every clip is exactly 45 seconds\n"
+            "  dynamic:30-60   → keep only clips between 30 and 60 seconds\n"
+            "  (omit for no restriction)"
+        ),
+    )
+    parser.add_argument(
+        "--output-height",
+        type=int,
+        default=None,
+        help="Scale rendered shorts to this height, e.g. 1920 for full-res 9:16 (default: native crop size, --mode local only)",
+    )
+    parser.add_argument("--llm-provider", default=None, choices=["openai", "gemini"],
+                        help="Override LLM_PROVIDER for this run (--mode local only)")
+    parser.add_argument("--llm-model", default=None,
+                        help="Override the model for this run, e.g. gpt-4o (--mode local only)")
     parser.add_argument("--output-json", default=None, help="Write the full result JSON to this path")
     args = parser.parse_args()
 
@@ -42,6 +63,11 @@ def main() -> int:
             download_format=args.format,
             language=args.language,
             mode=args.mode,
+            clip_duration=args.clip_duration,
+            translate=args.translate,
+            output_height=args.output_height,
+            llm_provider=args.llm_provider,
+            llm_model=args.llm_model,
         )
     except Exception as e:
         print(f"\nFAILED: {e}", file=sys.stderr)
@@ -49,6 +75,8 @@ def main() -> int:
 
     print("\n" + "=" * 72)
     print(f"Mode:          {result.get('mode', args.mode)}")
+    if result.get("job_id"):
+        print(f"Job:           {result['job_id']}")
     print(f"Source video:  {result['source_video_url']}")
     print(f"Highlights:    {len(result['highlights'])} candidates → kept top {len(result['shorts'])}")
     print("=" * 72)
@@ -62,8 +90,10 @@ def main() -> int:
             print(f"     clip:   FAILED ({s.get('error')})")
 
     if args.output_json:
-        with open(args.output_json, "w") as f:
-            json.dump(result, f, indent=2)
+        # Explicit UTF-8: the default encoding is cp1252 on Windows and would
+        # crash on any non-ASCII transcript.
+        with open(args.output_json, "w", encoding="utf-8") as f:
+            json.dump(result, f, indent=2, ensure_ascii=False)
         print(f"\nFull JSON written to {args.output_json}")
 
     return 0

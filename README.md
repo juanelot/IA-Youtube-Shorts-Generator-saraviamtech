@@ -48,9 +48,21 @@ Don't want to self-host? The [AI Clipping API](https://muapi.ai/playground/ai-cl
 
 ### Prerequisites
 
-- Python 3.10+
+- Python 3.10+ (runs on Windows, macOS and Linux)
 - For **API mode (default)**: a MuAPI key — powers download, transcription, highlight ranking, and clipping in a single dependency
-- For **Local mode** (`--mode local`): `ffmpeg` on your PATH and an LLM API key (`OPENAI_API_KEY` or `GEMINI_API_KEY`; only the LLM step is remote)
+- For **Local mode** (`--mode local`): `ffmpeg` plus an LLM API key (`OPENAI_API_KEY` or `GEMINI_API_KEY`; only the LLM step is remote)
+
+Installing ffmpeg:
+
+| OS | Command |
+|---|---|
+| Windows | `winget install Gyan.FFmpeg` |
+| macOS | `brew install ffmpeg` |
+| Debian/Ubuntu | `sudo apt install ffmpeg` |
+| Fedora | `sudo dnf install ffmpeg` |
+
+ffmpeg is found on `PATH` automatically. If it lives somewhere unusual, set
+`FFMPEG_BINARY=/path/to/ffmpeg` in your `.env` instead of editing PATH.
 
 ### Steps
 
@@ -73,7 +85,23 @@ Don't want to self-host? The [AI Clipping API](https://muapi.ai/playground/ai-cl
    pip install -r requirements-local.txt
    ```
 
-4. **Set up environment variables:**
+4. **Fetch the portable subtitle fonts** (once per machine):
+   ```bash
+   python scripts/fetch_fonts.py
+   ```
+   Downloads four open-licensed fonts into `fonts/` so subtitle styles render
+   identically on Windows, macOS and Linux. Without this the app falls back to
+   system fonts, which differ per OS.
+
+5. **Verify the machine is ready:**
+   ```bash
+   python scripts/doctor.py     # environment: python, deps, ffmpeg, fonts, keys
+   python scripts/test_render.py  # renders a synthetic clip and checks the output
+   ```
+   Both exit non-zero on failure, so they work as a Docker build or CI gate.
+   `test_render.py` needs no network, no API key and no sample video.
+
+6. **Set up environment variables:**
 
    Create a `.env` file in the project root:
    ```bash
@@ -90,6 +118,104 @@ Don't want to self-host? The [AI Clipping API](https://muapi.ai/playground/ai-cl
    LOCAL_WHISPER_DEVICE=auto         # auto / cpu / cuda
    LOCAL_OUTPUT_DIR=output           # where local mp4s land
    ```
+
+## Web UI
+
+A browser front end for the local pipeline: paste a link, watch progress live,
+play and download the clips.
+
+```bash
+pip install -r requirements-web.txt
+python -m web
+```
+
+Opens `http://localhost:8000`. One process serves everything — there is no Node
+build step, so the same command works on Windows, macOS, Linux and in Docker.
+
+```bash
+python -m web --host 0.0.0.0 --port 8000 --no-browser   # server / container
+python -m web --reload                                   # development
+```
+
+What it does:
+
+- **Submit** a YouTube URL or a local file path, pick clip count, aspect ratio,
+  output resolution, duration filter and the model that selects the moments
+- **Live progress** over Server-Sent Events, including per-frame progress on the
+  render stage (the slowest one)
+- **Gallery** of finished clips with score, hook, timestamps, inline playback
+  and download
+- **Subtitle style editor** — fonts, colours, size, outline, position, words per
+  group, uppercase and an optional box behind the text, with a live preview and
+  saveable presets
+- **History** of past jobs, recovered from disk after a restart
+
+The UI always runs in local mode — API mode returns remote URLs with no word
+timestamps, so it cannot support subtitle editing or re-renders later.
+
+### API
+
+`python -m web` also exposes a JSON API (interactive docs at `/docs`):
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/jobs` | Start a job; returns `job_id` |
+| `GET /api/jobs` | Job history |
+| `GET /api/jobs/{id}` | Job snapshot (status, stages, result) |
+| `GET /api/jobs/{id}/events` | SSE progress stream (`Last-Event-ID` replay) |
+| `GET /api/jobs/{id}/clips` | Clips currently on disk (`clips.json` manifest) |
+| `POST /api/jobs/{id}/rerender` | Re-render clips with a new style or trim |
+| `POST /api/jobs/{id}/cancel` | Stop a running job at its next checkpoint |
+| `GET/PUT/DELETE /api/jobs/{id}/clips/{cid}/captions` | Per-clip caption text |
+| `GET /api/jobs/{id}/clips/{cid}/snap` | Nearest word boundary for a trim handle |
+| `GET /api/styles` · `POST` · `DELETE` | Subtitle presets |
+| `POST /api/preview/frames` | Preview timestamps + caption layout boxes |
+| `GET /api/preview/frame.png` | One frame with subtitles, drawn by the renderer |
+| `GET /api/models` | Providers and models available on this machine |
+| `GET /api/fonts` · `/api/fonts/file` | Subtitle fonts, and the TTF itself |
+| `GET /api/health` | ffmpeg, fonts and output paths |
+| `GET /files/...` | Rendered clips and cached media |
+
+### Subtitle styles
+
+A style is a set of knobs (font family, colours, size, outline, position, words
+per group, uppercase, optional background box). Presets live in `output/styles/`
+as JSON; four are built in: `classic`, `boxed`, `lower-third` and `punch`.
+
+The editor's previews are produced by **the same function that burns the final
+video** — `shorts_generator/subtitles.py` is called by the encoder, by the
+preview endpoint and by the caption-box API. A browser cannot reproduce
+FreeType glyph metrics or the greedy wrap, so nothing is re-implemented in CSS.
+`scripts/test_render.py` asserts the preview and the encoded frame place
+captions within 3px of each other.
+
+Applying a style re-renders only the affected clips: the cached source and
+transcript are reused, so no download, transcription or LLM call happens. Each
+re-render writes a new version (`clip_<id>_v002.mp4`) and never overwrites the
+previous one.
+
+### Trimming and fixing caption text
+
+"Recorte y texto" on a clip opens the second editor:
+
+- **Trim** — two handles over the clip's time range, with a *snap to words*
+  action so a clip never opens or closes mid-word. A word belongs to the trim
+  when its midpoint is inside it.
+- **Caption text** — every word is an editable box, for fixing what Whisper
+  misheard. Typing several words into one box splits its time slot evenly so the
+  highlight keeps tracking speech.
+
+Edits are saved as `words_<clip_id>.json` **next to the clip**. The transcript in
+`output/cache/` is never modified: it is the record of what the model actually
+heard, it drives highlight selection, and other jobs may reuse it. "Restaurar"
+deletes the override and falls back to it.
+
+### Cancelling a job
+
+A running job can be cancelled from the progress header. The flag is checked
+between stages and every 30 rendered frames, so a minutes-long encode stops
+promptly: ffmpeg is killed rather than waited out, clips that already finished
+are kept, and temporary files are removed.
 
 ## Usage
 
@@ -166,7 +292,15 @@ xargs -a urls.txt -I{} python main.py "{}"
 | `--aspect-ratio` | `9:16` | Any ratio; `9:16` for TikTok/Reels, `1:1` for square |
 | `--format` | `720` | Source download resolution: `360` / `480` / `720` / `1080` |
 | `--language` | auto | Force Whisper language code (e.g. `en`) |
+| `--translate` | — | Translate subtitles to this language (e.g. `es`); `--mode local` only |
+| `--clip-duration` | — | `fixed:45` trims every clip to 45s; `dynamic:30-90` keeps only clips in that range |
+| `--output-height` | native | Scale output to this height, e.g. `1920` for a full-resolution 1080×1920 export; `--mode local` only |
 | `--output-json` | — | Dump the full result (transcript + all candidates) to a file |
+
+> **Tip on clip length.** Weaker models ignore the duration guidance in the
+> highlight prompt and return a handful of 4-second slices. If that happens, use
+> a stronger model (`OPENAI_MODEL=gpt-4o`) and add `--clip-duration dynamic:30-90`
+> as a deterministic safety net.
 
 ### API mode vs Local mode
 
@@ -253,11 +387,22 @@ Audio is transcribed by MuAPI's `/openai-whisper` endpoint (server-side `whisper
 ```
 AI-Youtube-Shorts-Generator/
 ├── main.py                       CLI entry point
+├── PLAN.md                       roadmap for the web UI
 ├── requirements.txt              core deps (api mode)
 ├── requirements-local.txt        optional deps for --mode local
 ├── .env.example
+├── fonts/                        portable subtitle fonts (scripts/fetch_fonts.py)
+├── scripts/
+│   ├── doctor.py                 environment check — run this first on a new machine
+│   └── fetch_fonts.py            download the portable font set
+├── output/
+│   ├── cache/                    downloaded sources + transcripts (shared across jobs)
+│   ├── jobs/<job_id>/            rendered clips + clips.json manifest
+│   └── styles/                   saved subtitle presets
 └── shorts_generator/
     ├── config.py                 env / settings (MuAPI + local LLM + Whisper)
+    ├── runtime.py                cross-platform ffmpeg + font resolution
+    ├── workspace.py              output layout, job/clip ids, atomic manifests
     ├── muapi.py                  generic submit + poll wrapper
     ├── downloader.py             API mode: YouTube download via MuAPI
     ├── transcriber.py            API mode: MuAPI /openai-whisper client
@@ -268,8 +413,26 @@ AI-Youtube-Shorts-Generator/
         ├── downloader.py         yt-dlp download
         ├── transcriber.py        faster-whisper transcription
         ├── llm.py                OpenAI or Gemini client selector
-        └── clipper.py            ffmpeg cut + OpenCV vertical crop
+        └── clipper.py            ffmpeg cut + OpenCV vertical crop + subtitles
 ```
+
+## Cross-platform notes
+
+The local pipeline is developed on Windows and deployed on Linux, so anything
+that differs per OS is resolved at runtime rather than hardcoded:
+
+- **ffmpeg / ffprobe** — looked up via `FFMPEG_BINARY`, then `PATH`, then the
+  usual install locations for the current OS, then an `imageio-ffmpeg` wheel.
+- **Fonts** — a subtitle style references a *logical family* (`impact`,
+  `bold-sans`, `geometric`, `condensed`). Portable fonts in `fonts/` win over
+  system fonts, so the same style renders identically everywhere. Referencing an
+  absolute path (`C:\Windows\Fonts\impact.ttf`) still works but is machine-specific
+  and will not survive a move to macOS or the server.
+- **Paths** — `LOCAL_OUTPUT_DIR` resolves against the project root, not the
+  current working directory, so the CLI and a server started elsewhere agree.
+  Manifests store paths relative to `output/` with forward slashes.
+- **Missing font** — raises a clear error instead of silently rendering clips
+  with no subtitles.
 
 ## Troubleshooting
 

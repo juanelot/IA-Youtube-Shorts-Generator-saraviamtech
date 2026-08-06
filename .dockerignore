@@ -1,0 +1,28 @@
+# Never let secrets or local state into a build context.
+.env
+.env.*
+!.env.example
+!.env.docker.example
+
+# Local virtualenvs and caches
+venv/
+.venv/
+__pycache__/
+*.pyc
+.cache/
+
+# Generated media and job state — the container uses a volume for these
+output/
+result.json
+*.mp4
+*.words.json
+.golden/
+.dbg/
+
+# Development-only
+.git/
+.github/
+.claude/
+.idea/
+.vscode/
+*.log

@@ -191,10 +191,57 @@ def dedupe_highlights(highlights: List[Dict]) -> List[Dict]:
     return kept
 
 
+def apply_clip_duration(highlights: List[Dict], clip_duration: Optional[str]) -> List[Dict]:
+    """Filter or trim highlights according to --clip-duration spec.
+
+    Formats:
+      fixed:45        — trim every clip to exactly 45 s from its start_time
+      dynamic:30-60   — discard clips shorter than 30 s or longer than 60 s
+    """
+    if not clip_duration:
+        return highlights
+
+    mode, _, spec = clip_duration.partition(":")
+    mode = mode.strip().lower()
+
+    if mode == "fixed":
+        try:
+            secs = float(spec.strip())
+        except ValueError:
+            print(f"[highlights] invalid fixed duration {spec!r}, ignoring", flush=True)
+            return highlights
+        result = []
+        for h in highlights:
+            h = dict(h)
+            h["end_time"] = float(h["start_time"]) + secs
+            result.append(h)
+        print(f"[highlights] fixed duration: trimmed {len(result)} clips to {secs:.0f}s each", flush=True)
+        return result
+
+    if mode == "dynamic":
+        try:
+            lo, _, hi = spec.strip().partition("-")
+            min_s, max_s = float(lo), float(hi)
+        except ValueError:
+            print(f"[highlights] invalid dynamic range {spec!r}, ignoring", flush=True)
+            return highlights
+        result = [
+            h for h in highlights
+            if min_s <= (float(h["end_time"]) - float(h["start_time"])) <= max_s
+        ]
+        dropped = len(highlights) - len(result)
+        print(f"[highlights] dynamic {min_s:.0f}-{max_s:.0f}s: kept {len(result)}, dropped {dropped}", flush=True)
+        return result
+
+    print(f"[highlights] unknown clip-duration mode {mode!r}, ignoring", flush=True)
+    return highlights
+
+
 def get_highlights(
     transcript: Dict,
     num_clips: int = 3,
     llm_fn: Optional[LLMFn] = None,
+    clip_duration: Optional[str] = None,
 ) -> Dict:
     """Main entry point — returns {highlights: [...]} sorted by score.
 
@@ -225,4 +272,8 @@ def get_highlights(
         result = call_highlight_api(text, content_info, duration, num_clips=num_clips, llm_fn=llm_fn)
         highlights = dedupe_highlights(result.get("highlights", []))
 
-    return {"highlights": highlights}
+    found = len(highlights)
+    highlights = apply_clip_duration(highlights, clip_duration)
+    # `found` lets callers tell "the LLM found nothing" apart from "the duration
+    # filter rejected everything the LLM found" — very different fixes.
+    return {"highlights": highlights, "found": found, "clip_duration": clip_duration}

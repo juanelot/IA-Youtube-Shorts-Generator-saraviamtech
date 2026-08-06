@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Shorts Generator</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎬</text></svg>">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">🎬</span>
+    <div>
+      <h1>AI Shorts Generator</h1>
+      <p class="tagline">Video largo &rarr; shorts verticales con subtítulos</p>
+    </div>
+  </div>
+  <div class="topbar-right">
+    <div id="health" class="health" title="Estado del entorno">
+      <span class="dot"></span><span class="health-text">comprobando…</span>
+    </div>
+    <a id="logout" class="ghost logout" href="/logout" hidden>Salir</a>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- ── left: submit + history ─────────────────────────────────────────── -->
+  <section class="panel">
+    <form id="job-form" class="form">
+      <div class="source-tabs" role="tablist">
+        <button type="button" class="source-tab active" data-source="url" role="tab">Enlace</button>
+        <button type="button" class="source-tab" data-source="file" role="tab">Subir archivo</button>
+      </div>
+
+      <label class="field" id="source-url">
+        <span>URL de YouTube o ruta local</span>
+        <input type="text" id="url" name="url"
+               placeholder="https://www.youtube.com/watch?v=…"
+               autocomplete="off" spellcheck="false">
+      </label>
+
+      <div class="field" id="source-file" hidden>
+        <span>Archivo de video o audio</span>
+        <label class="dropzone" id="dropzone">
+          <input type="file" id="file" accept="video/*,audio/*" hidden>
+          <span class="dz-icon">⬆</span>
+          <span class="dz-text">Arrastra un archivo o pulsa para elegirlo</span>
+          <span class="dz-hint">mp4 · mkv · webm · mov · mp3 · m4a</span>
+        </label>
+        <div class="upload-bar" id="upload-bar" hidden><i></i></div>
+        <small id="upload-status"></small>
+      </div>
+
+      <div class="grid2">
+        <label class="field">
+          <span>Clips</span>
+          <input type="number" id="num_clips" value="3" min="1" max="20">
+        </label>
+        <label class="field">
+          <span>Formato</span>
+          <select id="aspect_ratio">
+            <option value="9:16" selected>9:16 · TikTok / Reels</option>
+            <option value="1:1">1:1 · cuadrado</option>
+            <option value="4:5">4:5 · feed</option>
+            <option value="16:9">16:9 · horizontal</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="grid2">
+        <label class="field">
+          <span>Calidad fuente</span>
+          <select id="download_format">
+            <option value="480">480p</option>
+            <option value="720" selected>720p</option>
+            <option value="1080">1080p</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Resolución salida</span>
+          <select id="output_height">
+            <option value="">Nativa</option>
+            <option value="1280">720 × 1280</option>
+            <option value="1920" selected>1080 × 1920</option>
+          </select>
+        </label>
+      </div>
+
+      <label class="field">
+        <span>Modelo que elige los momentos</span>
+        <select id="llm_model"></select>
+        <small id="model-hint">Un modelo débil devuelve clips de pocos segundos.</small>
+      </label>
+
+      <details class="advanced">
+        <summary>Opciones avanzadas</summary>
+        <div class="grid2">
+          <label class="field">
+            <span>Idioma audio</span>
+            <input type="text" id="language" placeholder="auto · es · en" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>Traducir subtítulos</span>
+            <input type="text" id="translate" placeholder="ninguna · es · en" autocomplete="off">
+          </label>
+        </div>
+        <label class="field">
+          <span>Duración de clips</span>
+          <select id="clip_duration">
+            <option value="">Sin restricción</option>
+            <option value="dynamic:20-120">Flexible · 20–120 s</option>
+            <option value="dynamic:30-90" selected>Recomendado · 30–90 s</option>
+            <option value="dynamic:15-60">Corto · 15–60 s</option>
+            <option value="fixed:60">Fijo · 60 s exactos</option>
+            <option value="fixed:30">Fijo · 30 s exactos</option>
+          </select>
+          <small>Un filtro estricto puede descartar casi todos los candidatos.</small>
+        </label>
+      </details>
+
+      <button type="submit" id="submit" class="primary">Generar shorts</button>
+      <p id="form-error" class="error" hidden></p>
+    </form>
+
+    <div class="history">
+      <div class="history-head">
+        <h2>Historial</h2>
+        <button type="button" id="refresh-history" class="ghost" title="Actualizar">↻</button>
+      </div>
+      <ul id="history-list" class="history-list"></ul>
+    </div>
+  </section>
+
+  <!-- ── right: progress + results ──────────────────────────────────────── -->
+  <section class="panel results">
+    <div id="empty" class="empty">
+      <p class="empty-icon">✨</p>
+      <p>Pega un enlace y pulsa <strong>Generar shorts</strong>.</p>
+      <p class="muted">El progreso aparece aquí en vivo.</p>
+    </div>
+
+    <div id="progress" class="progress" hidden>
+      <div class="progress-head">
+        <h2 id="job-title">Procesando…</h2>
+        <div class="inline">
+          <button type="button" id="job-cancel" class="cancel" hidden>Cancelar</button>
+          <span id="job-status" class="badge">en curso</span>
+        </div>
+      </div>
+      <ol id="stages" class="stages"></ol>
+      <p id="job-error" class="error" hidden></p>
+    </div>
+
+    <div id="clips" class="clips" hidden></div>
+  </section>
+</main>
+
+<!-- ── style editor drawer ────────────────────────────────────────────── -->
+<div id="editor" class="drawer" hidden>
+  <div class="drawer-backdrop" data-close></div>
+  <aside class="drawer-panel" role="dialog" aria-label="Editor de subtítulos">
+    <header class="drawer-head">
+      <div>
+        <h2>Estilo de subtítulos</h2>
+        <p id="editor-subtitle" class="muted"></p>
+      </div>
+      <button type="button" class="ghost" data-close title="Cerrar">✕</button>
+    </header>
+
+    <div class="drawer-body">
+      <div class="preview-strip" id="preview-strip"></div>
+      <p class="preview-note">
+        Los fotogramas los dibuja el mismo código que quema el video: lo que ves
+        es exactamente lo que se codifica. El encuadre es orientativo (el
+        seguimiento de cara solo existe durante el render).
+      </p>
+
+      <label class="field">
+        <span>Preset</span>
+        <select id="st-preset"></select>
+      </label>
+
+      <label class="field">
+        <span>Fuente</span>
+        <select id="st-font"></select>
+        <small id="st-font-note"></small>
+      </label>
+
+      <div class="grid2">
+        <label class="field">
+          <span>Color base</span>
+          <input type="color" id="st-base_color">
+        </label>
+        <label class="field">
+          <span>Palabra activa</span>
+          <input type="color" id="st-active_color">
+        </label>
+      </div>
+
+      <div class="grid2">
+        <label class="field">
+          <span>Contorno</span>
+          <input type="color" id="st-stroke_color">
+        </label>
+        <label class="field">
+          <span>Fondo de caja</span>
+          <div class="inline">
+            <input type="checkbox" id="st-bg_on">
+            <input type="color" id="st-background_color">
+          </div>
+        </label>
+      </div>
+
+      <label class="field range">
+        <span>Tamaño <b id="v-font_scale"></b></span>
+        <input type="range" id="st-font_scale" min="3" max="20" step="0.5">
+      </label>
+
+      <label class="field range">
+        <span>Grosor del contorno <b id="v-stroke_scale"></b></span>
+        <input type="range" id="st-stroke_scale" min="0" max="15" step="0.5">
+      </label>
+
+      <label class="field range">
+        <span>Altura desde abajo <b id="v-margin_bottom"></b></span>
+        <input type="range" id="st-margin_bottom" min="2" max="45" step="1">
+      </label>
+
+      <label class="field range">
+        <span>Palabras por grupo <b id="v-group_size"></b></span>
+        <input type="range" id="st-group_size" min="1" max="10" step="1">
+      </label>
+
+      <div class="grid2">
+        <label class="check">
+          <input type="checkbox" id="st-uppercase"> <span>MAYÚSCULAS</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" id="st-enabled" checked> <span>Subtítulos activos</span>
+        </label>
+      </div>
+
+      <div class="save-preset">
+        <input type="text" id="st-preset-name" placeholder="Nombre del preset" autocomplete="off">
+        <button type="button" id="st-save" class="ghost">Guardar preset</button>
+      </div>
+      <p id="editor-error" class="error" hidden></p>
+    </div>
+
+    <footer class="drawer-foot">
+      <button type="button" id="st-apply-clip" class="primary">Aplicar a este clip</button>
+      <button type="button" id="st-apply-all" class="ghost">Aplicar a todos</button>
+    </footer>
+  </aside>
+</div>
+
+<!-- ── clip editor drawer (trim + caption text) ───────────────────────── -->
+<div id="clipedit" class="drawer" hidden>
+  <div class="drawer-backdrop" data-close></div>
+  <aside class="drawer-panel wide" role="dialog" aria-label="Editar clip">
+    <header class="drawer-head">
+      <div>
+        <h2>Recorte y texto</h2>
+        <p id="ce-subtitle" class="muted"></p>
+      </div>
+      <button type="button" class="ghost" data-close title="Cerrar">✕</button>
+    </header>
+
+    <div class="drawer-body">
+      <video id="ce-video" class="ce-video" controls preload="metadata" playsinline></video>
+
+      <section class="ce-section">
+        <h3>Recorte</h3>
+        <div class="ce-trim">
+          <label class="field range">
+            <span>Inicio <b id="ce-start-label"></b></span>
+            <input type="range" id="ce-start" step="0.05">
+          </label>
+          <label class="field range">
+            <span>Fin <b id="ce-end-label"></b></span>
+            <input type="range" id="ce-end" step="0.05">
+          </label>
+        </div>
+        <div class="ce-trim-actions">
+          <span id="ce-duration" class="badge"></span>
+          <button type="button" id="ce-snap" class="ghost">Ajustar a palabras</button>
+          <button type="button" id="ce-reset-trim" class="ghost">Recorte original</button>
+        </div>
+      </section>
+
+      <section class="ce-section">
+        <div class="ce-head">
+          <h3>Texto de subtítulos</h3>
+          <button type="button" id="ce-reset-captions" class="ghost" title="Volver a la transcripción original">Restaurar</button>
+        </div>
+        <p class="preview-note">
+          Corrige lo que Whisper entendió mal. La transcripción original no se
+          modifica: los cambios se guardan solo para este clip. Si escribes
+          varias palabras en una casilla, su tiempo se reparte entre ellas.
+        </p>
+        <div id="ce-words" class="ce-words"></div>
+      </section>
+
+      <p id="ce-error" class="error" hidden></p>
+    </div>
+
+    <footer class="drawer-foot">
+      <button type="button" id="ce-apply" class="primary">Guardar y re-renderizar</button>
+      <button type="button" class="ghost" data-close>Cancelar</button>
+    </footer>
+  </aside>
+</div>
+
+<script src="/app.js"></script>
+<script src="/editor.js"></script>
+<script src="/clipedit.js"></script>
+</body>
+</html>

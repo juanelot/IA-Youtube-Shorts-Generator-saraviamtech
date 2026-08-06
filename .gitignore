@@ -6,3 +6,14 @@ venv/
 output/
 *.mp4
 .DS_Store
+
+# Run artifacts
+result.json
+*.words.json
+
+# Portable fonts ARE committed on purpose (OFL, ~460 KB) so a fresh clone or a
+# Docker build renders identical subtitles without a network fetch.
+!fonts/*.ttf
+
+# Local test artifacts
+.golden/

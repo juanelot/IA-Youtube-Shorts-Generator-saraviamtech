@@ -5,6 +5,21 @@ yt-dlp>=2024.1.1
 faster-whisper>=1.0.0
 openai>=1.0.0
 google-genai>=1.0.0
+
+# Rendering: OpenCV reads and crops frames, Pillow draws the subtitles, numpy is
+# the array format they share. Pillow is a hard requirement for burned subtitles
+# — it used to be installed only as an incidental transitive dependency.
 opencv-python>=4.8.0
+Pillow>=10.0.0
+numpy>=1.24
+
+# ffmpeg is an external binary, not a pip package. Install it with your system
+# package manager:
+#   Windows  winget install Gyan.FFmpeg
+#   macOS    brew install ffmpeg
+#   Linux    sudo apt install ffmpeg
+# Or uncomment the line below for a bundled static build used as a fallback.
+# imageio-ffmpeg>=0.4.9
+
 # torch is only needed if you want CUDA Whisper. CPU works without it.
 # torch>=2.0
