@@ -157,12 +157,16 @@ def health() -> dict:
     """Environment readiness — the same checks scripts/doctor.py runs."""
     ffmpeg = runtime.find_binary("ffmpeg")
     catalog = runtime.font_catalog()
+    # The reframe cannot run without the detector, so a missing model is not
+    # "degraded" — every clip would fail. It belongs in ok.
+    face_model = runtime.has_model()
     return {
-        "ok": bool(ffmpeg),
+        "ok": bool(ffmpeg) and face_model,
         "os": runtime.os_key(),
         "ffmpeg": ffmpeg,
         "ffprobe": runtime.find_binary("ffprobe"),
         "output_root": str(workspace.output_root()),
+        "face_tracking": face_model,
         "fonts": {
             "portable": len(catalog["portable"]),
             "families": [f["key"] for f in catalog["families"] if f["available"]],

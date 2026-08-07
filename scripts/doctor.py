@@ -86,6 +86,28 @@ def check_fonts() -> None:
                    f"{Path(family['resolved_path']).name} (system font — not portable)")
 
 
+def check_models() -> None:
+    print("\nFace tracking")
+    from shorts_generator import runtime
+
+    try:
+        path = runtime.resolve_model()
+        report(OK, "detector model", Path(path).name)
+    except RuntimeError as exc:
+        report(FAIL, "detector model", str(exc).splitlines()[0] + " — run python scripts/fetch_models.py")
+        return
+
+    # Loading it is the check that matters: the file can be present and still be
+    # a Git LFS pointer, which fails only when OpenCV tries to parse the graph.
+    try:
+        import cv2  # type: ignore
+
+        cv2.FaceDetectorYN.create(path, "", (320, 320), 0.6, 0.3, 50)
+        report(OK, "YuNet loads", f"opencv {cv2.__version__}")
+    except Exception as exc:  # noqa: BLE001 - reported, not raised
+        report(FAIL, "YuNet loads", str(exc).splitlines()[0])
+
+
 def check_config() -> None:
     print("\nConfiguration")
     from shorts_generator import config, workspace
@@ -121,6 +143,7 @@ def main() -> int:
     check_packages()
     check_binaries()
     check_fonts()
+    check_models()
     check_config()
 
     failures = _results.count(FAIL)

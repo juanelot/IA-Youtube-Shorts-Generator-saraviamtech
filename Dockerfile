@@ -55,11 +55,14 @@ COPY shorts_generator/ ./shorts_generator/
 COPY web/ ./web/
 COPY scripts/ ./scripts/
 COPY fonts/ ./fonts/
+COPY models/ ./models/
 COPY main.py README.md ./
 
-# Fonts are committed, so a build needs no network for them. Fetch anyway when
-# the directory is empty (a shallow clone, or a future font added to the list).
+# Fonts and the face detection model are committed, so a build needs no network
+# for them. Fetch anyway when a directory is empty (a shallow clone, or a new
+# asset added to either list).
 RUN python scripts/fetch_fonts.py || echo "font fetch skipped — using committed fonts"
+RUN python scripts/fetch_models.py || echo "model fetch skipped — using committed model"
 
 # Fail the build if the image cannot actually render — cheaper to find here than
 # after a deploy. Needs no network, no API keys, no sample video.

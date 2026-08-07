@@ -13,7 +13,7 @@ import os
 import subprocess
 from typing import Callable, Dict, List, Optional, Tuple
 
-from .. import captions, runtime, subtitles
+from .. import captions, runtime, subtitles, tracking
 from ..subtitles import SubtitleStyle
 from ..workspace import (
     clip_filename,
@@ -118,9 +118,7 @@ def _reframe_vertical(
 
     crop_w, crop_h = compute_crop_box(src_w, src_h, aspect_ratio)
 
-    face_cascade = cv2.CascadeClassifier(
-        cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
-    )
+    tracker = tracking.FaceTracker(src_w, src_h, crop_w, crop_h)
 
     # ── subtitle setup (metrics resolved once, reused for every frame) ───────
     groups = subtitles.build_groups(word_events or [], style.group_size) if style.enabled else []
@@ -164,11 +162,6 @@ def _reframe_vertical(
     encoder = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                stderr=subprocess.PIPE)
 
-    last_center: Optional[Tuple[int, int]] = None
-    target_center: Optional[Tuple[int, int]] = None
-    smoothing = 0.02
-    deadzone_px = max(40, crop_w // 5)
-    detect_every = 5
     frame_idx = 0
     broken_pipe = False
     cancelled = False
@@ -179,42 +172,8 @@ def _reframe_vertical(
             if not ok:
                 break
 
-            if frame_idx % detect_every == 0:
-                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                faces = face_cascade.detectMultiScale(
-                    gray, scaleFactor=1.1, minNeighbors=5, minSize=(40, 40)
-                )
-                if len(faces) > 0:
-                    if target_center is not None:
-                        tx, ty = target_center
-                        x, y, w, h = min(
-                            faces,
-                            key=lambda f: (f[0] + f[2] // 2 - tx) ** 2 + (f[1] + f[3] // 2 - ty) ** 2,
-                        )
-                    else:
-                        x, y, w, h = max(faces, key=lambda f: f[2] * f[3])
-                    cx, cy = x + w // 2, y + h // 2
-                    if (target_center is None
-                            or abs(cx - target_center[0]) > deadzone_px
-                            or abs(cy - target_center[1]) > deadzone_px):
-                        target_center = (cx, cy)
-
-            if target_center is not None:
-                if last_center is None:
-                    last_center = target_center
-                else:
-                    lx, ly = last_center
-                    tx2, ty2 = target_center
-                    last_center = (
-                        int(lx + (tx2 - lx) * smoothing),
-                        int(ly + (ty2 - ly) * smoothing),
-                    )
-            if last_center is None:
-                last_center = (src_w // 2, src_h // 2)
-
-            cx2, cy2 = last_center
-            x0 = max(0, min(src_w - crop_w, cx2 - crop_w // 2))
-            y0 = max(0, min(src_h - crop_h, cy2 - crop_h // 2))
+            tracker.update(frame, frame_idx)
+            x0, y0 = tracker.crop_origin()
             cropped = frame[y0:y0 + crop_h, x0:x0 + crop_w]
 
             if context is not None:

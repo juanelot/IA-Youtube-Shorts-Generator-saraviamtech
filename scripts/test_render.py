@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
 
-from shorts_generator import captions, preview, runtime, styles, subtitles  # noqa: E402
+from shorts_generator import captions, preview, runtime, styles, subtitles, tracking  # noqa: E402
 from shorts_generator.local.clipper import crop_clip_local  # noqa: E402
 from shorts_generator.subtitles import SubtitleStyle  # noqa: E402
 
@@ -225,6 +225,75 @@ def main() -> int:
             check(max(abs(a - b) for a, b in zip(pv, rv)) <= 3,
                   "custom captions land in the same place as the preview",
                   f"preview={pv} render={rv}")
+
+        # ── 7. speaker tracking policy ───────────────────────────────────────
+        # The synthetic source has no faces, so detection quality cannot be
+        # asserted here. What can — and what actually regressed before — is the
+        # policy: who the camera follows and how the window moves. Both are pure
+        # functions over Detection values, so they run on hand-built input.
+        print("\nSpeaker tracking")
+        check(runtime.has_model(), "face detection model is present",
+              runtime.FACE_DETECTOR_MODEL)
+        try:
+            tracking.FaceTracker(1280, 720, 405, 720)
+            check(True, "YuNet detector builds from the bundled model")
+        except Exception as exc:  # noqa: BLE001 - reported, not raised
+            check(False, "YuNet detector builds from the bundled model", str(exc))
+
+        def fresh():
+            # detector=object() skips model loading: these tests exercise policy.
+            return tracking.FaceTracker(1280, 720, 405, 720, detector=object())
+
+        big = tracking.Detection(820, 280, 160, 160, 0.95)     # far right, prominent
+        small = tracking.Detection(240, 300, 120, 120, 0.95)   # left, the one we lock
+
+        t = fresh()
+        check(t.choose([small, big]) is big, "with no lock, the camera takes the most prominent face")
+
+        t = fresh()
+        t.choose([small])                                       # lock onto the small face
+        near_rival = tracking.Detection(820, 280, 130, 130, 0.95)   # bigger, but under the margin
+        picked = t.choose([small, near_rival])
+        check(picked is small, "a slightly bigger face does not steal the lock",
+              f"picked {picked.center if picked else None}")
+
+        t = fresh()
+        t.choose([small])
+        seen = [t.choose([small, big]) for _ in range(tracking.TrackerConfig().switch_frames)]
+        check(seen[0] is small and seen[-1] is big,
+              "a clearly bigger face wins only after the hysteresis window",
+              f"{[s.center[0] if s else None for s in seen]}")
+
+        t = fresh()
+        check(t.choose([tracking.Detection(240, 300, 120, 120, 0.2)]) is None,
+              "detections below the confidence threshold are discarded")
+
+        t = fresh()
+        start = t.advance(None)
+        check(t.advance((start[0] + 20, start[1])) == start,
+              "movement inside the dead zone does not move the window")
+
+        t = fresh()
+        start = t.advance(None)
+        moved = t.advance((start[0] + 500, start[1]))
+        step = moved[0] - start[0]
+        check(0 < step <= tracking.TrackerConfig().max_step_px + 1,
+              "a large jump is capped at the per-frame step limit", f"{step}px")
+
+        t = fresh()
+        for _ in range(200):
+            t.advance((1000, 360))
+        settled = t.advance((1000, 360))
+        deadzone = 405 * tracking.TrackerConfig().deadzone_ratio
+        check(abs(settled[0] - 1000) <= deadzone + 1,
+              "the window converges on a held target", f"x={settled[0]} target=1000")
+
+        t = fresh()
+        for _ in range(200):
+            t.advance((5000, 5000))                             # far outside the frame
+        x0, y0 = t.crop_origin()
+        check(0 <= x0 <= 1280 - 405 and 0 <= y0 <= 0,
+              "the crop window stays inside the frame", f"origin=({x0}, {y0})")
 
         print(f"\n{len(failures)} failure(s)")
         if failures:

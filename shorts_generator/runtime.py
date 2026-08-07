@@ -22,6 +22,7 @@ from typing import Dict, List, Optional, Sequence
 PACKAGE_ROOT = Path(__file__).resolve().parent
 PROJECT_ROOT = PACKAGE_ROOT.parent
 BUNDLED_FONTS_DIR = PROJECT_ROOT / "fonts"
+BUNDLED_MODELS_DIR = PROJECT_ROOT / "models"
 
 # sys.platform is "win32" / "darwin" / "linux" (also "freebsd*", treated as linux)
 _OS_KEY = "win32" if sys.platform.startswith("win") else ("darwin" if sys.platform == "darwin" else "linux")
@@ -366,6 +367,49 @@ def resolve_font(spec: Optional[str] = None) -> str:
         f"  * drop any .ttf into {BUNDLED_FONTS_DIR}\n"
         f"  * set the style's font to an absolute path to a .ttf on this machine"
     )
+
+
+# ── models ───────────────────────────────────────────────────────────────────
+
+FACE_DETECTOR_MODEL = "face_detection_yunet_2023mar.onnx"
+
+
+def resolve_model(filename: str = FACE_DETECTOR_MODEL) -> str:
+    """Absolute path to a bundled ONNX model.
+
+    ``SHORTS_MODELS_DIR`` overrides the location, which is how a deployment can
+    mount models from a volume instead of baking them into the image.
+
+    Raises RuntimeError naming the fix. The model is committed, so it going
+    missing means a broken checkout or a Docker build that skipped ``models/`` —
+    both worth failing loudly for, since the alternative is every clip silently
+    falling back to a static centre crop.
+    """
+    override = os.getenv("SHORTS_MODELS_DIR", "").strip().strip('"')
+    directories = [Path(override)] if override else []
+    directories.append(BUNDLED_MODELS_DIR)
+
+    searched: List[str] = []
+    for directory in directories:
+        candidate = directory / filename
+        searched.append(str(candidate))
+        if candidate.is_file():
+            return str(candidate.resolve())
+
+    raise RuntimeError(
+        f"Face detection model {filename!r} not found.\n"
+        f"Searched:\n  " + "\n  ".join(searched) + "\n"
+        f"Fix it with:  python scripts/fetch_models.py"
+    )
+
+
+def has_model(filename: str = FACE_DETECTOR_MODEL) -> bool:
+    """Whether the model is available, without raising. For health reporting."""
+    try:
+        resolve_model(filename)
+        return True
+    except RuntimeError:
+        return False
 
 
 def font_catalog() -> Dict[str, object]:

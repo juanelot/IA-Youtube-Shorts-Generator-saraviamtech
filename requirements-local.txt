@@ -9,12 +9,12 @@ google-genai>=1.0.0
 # Rendering: OpenCV reads and crops frames, Pillow draws the subtitles, numpy is
 # the array format they share. Pillow is a hard requirement for burned subtitles
 # — it used to be installed only as an incidental transitive dependency.
-# Pinned below 5.0: OpenCV 5 removed the legacy Haar cascade API, so
-# cv2.CascadeClassifier — the face tracker in local/clipper.py — no longer
-# exists there. Without the upper bound a fresh install (a new laptop, a Docker
-# build) silently picks up 5.x and every render dies at the first clip, while an
-# older venv keeps working. Lifting this pin means porting the tracker to
-# cv2.FaceDetectorYN (YuNet) first.
+# Pinned below 5.0. The original reason is gone — the tracker no longer uses the
+# Haar API that OpenCV 5 removed, it uses cv2.FaceDetectorYN, which exists in
+# both. What keeps the pin is that nothing here has been run against 5.x, and an
+# unpinned major is exactly how a fresh install diverged from a working venv
+# last time. Lift it deliberately: install 5.x, run scripts/test_render.py, and
+# check the tracking section still passes.
 opencv-python>=4.8.0,<5
 Pillow>=10.0.0
 numpy>=1.24
