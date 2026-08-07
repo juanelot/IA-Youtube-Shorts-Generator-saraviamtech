@@ -17,3 +17,6 @@ result.json
 
 # Local test artifacts
 .golden/
+
+# Videos fetched by scripts/download.py for uploading to the server
+downloads/
