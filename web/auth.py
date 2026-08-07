@@ -98,8 +98,13 @@ config = AuthConfig()
 
 # Paths reachable without a session: the login page itself, its assets, and the
 # health probe Docker uses. Everything else requires a session.
+#
+# /app.css is the stylesheet login.html actually links to — the list used to name
+# a /login.css that never existed, so the browser's request for the real file was
+# answered with a 303 to /login and the login page rendered completely unstyled.
+# A stylesheet leaks nothing, and the page is unusable without it.
 PUBLIC_PATHS = frozenset({"/login", "/api/login", "/api/health", "/logout",
-                          "/login.css", "/favicon.ico"})
+                          "/app.css", "/favicon.ico"})
 
 
 def is_public(path: str) -> bool:

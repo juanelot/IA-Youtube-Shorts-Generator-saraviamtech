@@ -19,6 +19,7 @@ runtime image just to be tested.
 import asyncio
 import json
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -119,6 +120,16 @@ async def main() -> int:
         check(json.loads(body).get("ok") is True, "health reports ok")
     status, _, _ = await call("GET", "/login")
     check(status == 200, "GET /login serves the login page", str(status))
+
+    # Every asset login.html references must be reachable logged out, or the page
+    # renders unstyled: the gate answers the CSS request with a redirect and the
+    # browser tries to parse HTML as a stylesheet.
+    login_html = (Path(__file__).resolve().parent.parent / "web" / "static" / "login.html").read_text(encoding="utf-8")
+    assets = re.findall(r'(?:href|src)="(/[^"]+)"', login_html)
+    check(bool(assets), "login.html references at least one local asset", str(assets))
+    for asset in assets:
+        status, _, _ = await call("GET", asset)
+        check(status == 200, f"GET {asset} is reachable logged out", str(status))
 
     print("\nProtected paths without a session")
     status, headers, _ = await call("GET", "/")
