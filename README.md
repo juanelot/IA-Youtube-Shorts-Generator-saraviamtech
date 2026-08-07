@@ -68,56 +68,65 @@ ffmpeg is found on `PATH` automatically. If it lives somewhere unusual, set
 
 1. **Clone the repository:**
    ```bash
-   git clone https://github.com/SamurAIGPT/AI-Youtube-Shorts-Generator.git
-   cd AI-Youtube-Shorts-Generator
+   git clone https://github.com/juanelot/IA-Youtube-Shorts-Generator-saraviamtech.git
+   cd IA-Youtube-Shorts-Generator-saraviamtech
    ```
 
 2. **Create and activate a virtual environment:**
+
+   | OS | Commands |
+   |---|---|
+   | Windows | `python -m venv venv` then `venv\Scripts\activate` |
+   | macOS / Linux | `python3 -m venv venv` then `source venv/bin/activate` |
+
+3. **Install Python dependencies** — one file covers everything, because
+   `requirements-web.txt` includes the local and base sets:
    ```bash
-   python3.10 -m venv venv
-   source venv/bin/activate
+   pip install -r requirements-web.txt
    ```
 
-3. **Install Python dependencies:**
+   Subtitle fonts and the face detection model are **committed to the repo**, so
+   there is nothing else to download. `scripts/fetch_fonts.py` and
+   `scripts/fetch_models.py` exist only to restore them.
+
+4. **Set up environment variables.** Create a `.env` file in the project root:
    ```bash
-   pip install -r requirements.txt
-   # Only if you plan to use --mode local:
-   pip install -r requirements-local.txt
+   LLM_PROVIDER=openai               # openai or gemini
+   OPENAI_API_KEY=your_openai_key_here
+   OPENAI_MODEL=gpt-4o               # see the warning below
+   # or, for Gemini:
+   # GEMINI_API_KEY=your_gemini_key_here
+   # GEMINI_MODEL=gemini-2.5-flash
+
+   LOCAL_WHISPER_MODEL=base          # tiny / base / small / medium / large-v3
+   LOCAL_WHISPER_DEVICE=auto         # auto / cpu / cuda
+   LOCAL_OUTPUT_DIR=output           # where clips land
+
+   # API mode only (--mode api), not needed for the web UI:
+   # MUAPI_API_KEY=your_muapi_key_here
    ```
 
-4. **Fetch the portable subtitle fonts** (once per machine):
-   ```bash
-   python scripts/fetch_fonts.py
-   ```
-   Downloads four open-licensed fonts into `fonts/` so subtitle styles render
-   identically on Windows, macOS and Linux. Without this the app falls back to
-   system fonts, which differ per OS.
+   > **Use `gpt-4o`, not `gpt-4o-mini`.** The model picks which moments become
+   > clips, and a weak one returns three-second fragments taken from the first
+   > minute of the video — technically valid, completely unusable. This is the
+   > single setting that most affects whether the output is worth publishing.
+   > The model is also selectable per job in the UI.
 
 5. **Verify the machine is ready:**
    ```bash
-   python scripts/doctor.py     # environment: python, deps, ffmpeg, fonts, keys
+   python scripts/doctor.py       # python, deps, ffmpeg, fonts, detector, keys
    python scripts/test_render.py  # renders a synthetic clip and checks the output
    ```
    Both exit non-zero on failure, so they work as a Docker build or CI gate.
    `test_render.py` needs no network, no API key and no sample video.
 
-6. **Set up environment variables:**
-
-   Create a `.env` file in the project root:
+6. **Start the web UI:**
    ```bash
-   # API mode (default)
-   MUAPI_API_KEY=your_muapi_key_here
-
-   # Local mode (--mode local)
-   LLM_PROVIDER=openai         # openai or gemini
-   OPENAI_API_KEY=your_openai_key_here
-   OPENAI_MODEL=gpt-4o-mini          # optional, default gpt-4o-mini
-   GEMINI_API_KEY=your_gemini_key_here
-   GEMINI_MODEL=gemini-2.5-flash      # optional, default gemini-2.5-flash
-   LOCAL_WHISPER_MODEL=base          # tiny / base / small / medium / large-v3
-   LOCAL_WHISPER_DEVICE=auto         # auto / cpu / cuda
-   LOCAL_OUTPUT_DIR=output           # where local mp4s land
+   python -m web
    ```
+   Opens on <http://localhost:8000>. Login is off until a password is
+   configured, which is right for a laptop and wrong for anything reachable
+   from the internet — see [DEPLOY.md](DEPLOY.md) for a server.
 
 ## Web UI
 
