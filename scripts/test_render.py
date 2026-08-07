@@ -14,6 +14,7 @@ Docker build:
 
     python scripts/test_render.py
 """
+import os
 import shutil
 import subprocess
 import sys
@@ -294,6 +295,48 @@ def main() -> int:
         x0, y0 = t.crop_origin()
         check(0 <= x0 <= 1280 - 405 and 0 <= y0 <= 0,
               "the crop window stays inside the frame", f"origin=({x0}, {y0})")
+
+        # ── 8. download cookies ──────────────────────────────────────────────
+        # Cookies are the only way a VPS gets past YouTube's datacenter block,
+        # and a mistake here is invisible: the download just fails the same way
+        # it did without them.
+        print("\nDownload cookies")
+        from shorts_generator.local import downloader  # noqa: PLC0415
+
+        saved = {k: os.environ.get(k) for k in
+                 (downloader.COOKIE_FILE_ENV, downloader.COOKIE_BROWSER_ENV)}
+        try:
+            for key in saved:
+                os.environ.pop(key, None)
+            check(downloader.cookie_options() == {}, "no cookie settings by default")
+
+            cookie_file = workdir / "cookies.txt"
+            cookie_file.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+            os.environ[downloader.COOKIE_FILE_ENV] = str(cookie_file)
+            check(downloader.cookie_options().get("cookiefile") == str(cookie_file),
+                  "a cookies.txt path reaches yt-dlp as cookiefile")
+
+            os.environ[downloader.COOKIE_FILE_ENV] = str(workdir / "does-not-exist.txt")
+            check("cookiefile" not in downloader.cookie_options(),
+                  "a missing cookies file is dropped instead of passed on")
+
+            os.environ.pop(downloader.COOKIE_FILE_ENV)
+            os.environ[downloader.COOKIE_BROWSER_ENV] = "firefox:default"
+            check(downloader.cookie_options().get("cookiesfrombrowser") == ("firefox", "default"),
+                  "browser cookie specs are split into yt-dlp's tuple form")
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+        real_error = ("ERROR: [youtube] ihz4FzYnhIc: Sign in to confirm you're not a bot. "
+                      "Use --cookies-from-browser or --cookies for the authentication.")
+        check(downloader._is_bot_check(real_error),
+              "the datacenter block is recognised and explained")
+        check(not downloader._is_bot_check("HTTP Error 404: Not Found"),
+              "an unrelated download error is left alone")
 
         print(f"\n{len(failures)} failure(s)")
         if failures:

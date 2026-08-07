@@ -23,6 +23,53 @@ def _import_ytdlp():
     return yt_dlp
 
 
+# YouTube challenges requests from datacenter IP ranges, which is every VPS.
+# Cookies from a signed-in browser get past it for a few weeks at a time.
+COOKIE_FILE_ENV = "YTDLP_COOKIES"
+COOKIE_BROWSER_ENV = "YTDLP_COOKIES_FROM_BROWSER"
+
+_BOT_CHECK_MARKERS = (
+    "sign in to confirm",
+    "not a bot",
+    "confirm your age",
+    "this content isn't available",
+)
+
+
+def cookie_options() -> dict:
+    """yt-dlp cookie settings from the environment.
+
+    ``YTDLP_COOKIES`` is a path to a Netscape cookies.txt — the form that works
+    on a server, where there is no browser to read from. ``YTDLP_COOKIES_FROM_BROWSER``
+    ("chrome", "firefox:default") is for a local run on a desktop.
+
+    A path that does not exist is reported rather than ignored silently: a typo
+    in a compose file would otherwise look exactly like the block it was meant
+    to solve.
+    """
+    options: dict = {}
+
+    cookie_file = os.getenv(COOKIE_FILE_ENV, "").strip().strip('"')
+    if cookie_file:
+        path = Path(cookie_file).expanduser()
+        if path.is_file():
+            options["cookiefile"] = str(path)
+        else:
+            print(f"[download/local] {COOKIE_FILE_ENV}={path} does not exist — ignoring", flush=True)
+
+    browser = os.getenv(COOKIE_BROWSER_ENV, "").strip()
+    if browser and "cookiefile" not in options:
+        # yt-dlp wants a tuple: (browser, profile, keyring, container).
+        options["cookiesfrombrowser"] = tuple(browser.split(":"))
+
+    return options
+
+
+def _is_bot_check(message: str) -> bool:
+    lowered = message.lower()
+    return any(marker in lowered for marker in _BOT_CHECK_MARKERS)
+
+
 def _format_for(fmt: str) -> str:
     """Map our '720' / '1080' shorthand to a yt-dlp format selector."""
     try:
@@ -123,16 +170,40 @@ def download_youtube_local(
     if on_progress is not None:
         ydl_opts["progress_hooks"] = [_progress_hook(on_progress)]
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(video_url, download=True)
-        path = ydl.prepare_filename(info)
-        # merge_output_format may rename the extension after merge
-        if not os.path.exists(path):
-            stem, _ = os.path.splitext(path)
-            for ext in (".mp4", ".mkv", ".webm"):
-                if os.path.exists(stem + ext):
-                    path = stem + ext
-                    break
+    cookies = cookie_options()
+    if cookies:
+        ydl_opts.update(cookies)
+        print(f"[download/local] using cookies from {list(cookies)[0]}", flush=True)
+
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(video_url, download=True)
+            path = ydl.prepare_filename(info)
+            # merge_output_format may rename the extension after merge
+            if not os.path.exists(path):
+                stem, _ = os.path.splitext(path)
+                for ext in (".mp4", ".mkv", ".webm"):
+                    if os.path.exists(stem + ext):
+                        path = stem + ext
+                        break
+    except Exception as exc:
+        # yt-dlp's own message points at two wiki pages and never mentions the
+        # actual cause, which is where the request came from. Say it plainly.
+        if _is_bot_check(str(exc)):
+            already_tried = " Las cookies configuradas no bastaron." if cookies else ""
+            raise RuntimeError(
+                "YouTube pidió verificación humana para esta descarga." + already_tried + "\n"
+                "Es el bloqueo habitual a las IPs de centro de datos: el mismo enlace "
+                "funciona desde una conexión doméstica, así que reintentar no ayuda.\n"
+                "Opciones, de menos a más esfuerzo:\n"
+                "  1. Pestaña «Subir archivo»: descarga el vídeo en tu equipo y súbelo. "
+                "Siempre funciona y no depende de nada externo.\n"
+                f"  2. Exporta las cookies de YouTube de tu navegador a un cookies.txt, "
+                f"móntalo en el servidor y apunta {COOKIE_FILE_ENV} a su ruta. "
+                "Caducan cada pocas semanas y hay que renovarlas.\n"
+                "  3. Un proxy residencial de pago."
+            ) from exc
+        raise
 
     if not os.path.exists(path):
         raise RuntimeError(f"yt-dlp reported success but no file was written for {video_url}")

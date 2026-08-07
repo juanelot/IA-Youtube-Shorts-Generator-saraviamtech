@@ -150,12 +150,39 @@ Por eso la UI tiene la pestaña **Subir archivo** junto a la de enlace: descarga
 el video en tu equipo y lo subes (con barra de progreso, hasta 4 GB). Es el
 camino fiable en un servidor.
 
-Alternativas si quieres seguir con enlaces, por orden de esfuerzo:
+Si aun así quieres usar enlaces, monta unas cookies de una sesión iniciada:
 
-1. **Cookies de YouTube** exportadas desde tu navegador y montadas en el
-   contenedor. Funciona un tiempo; hay que renovarlas.
-2. **Proxy residencial.** Fiable, de pago.
-3. **Subir el archivo.** Sin dependencias externas, siempre funciona.
+1. En **tu navegador**, con la sesión de YouTube abierta, exporta las cookies en
+   formato Netscape con una extensión tipo *Get cookies.txt LOCALLY*. Guarda el
+   archivo como `cookies.txt`.
+2. Cópialo al VPS, fuera del directorio de datos para que no se sirva por HTTP:
+
+   ```bash
+   scp cookies.txt root@TU_IP:/root/iayoutube-cookies.txt
+   chown 10001:10001 /root/iayoutube-cookies.txt
+   chmod 600 /root/iayoutube-cookies.txt
+   ```
+
+3. Móntalo en el stack y apunta la variable a él:
+
+   ```yaml
+   volumes:
+     - /root/iayoutube-data:/data
+     - /root/iayoutube-cookies.txt:/cookies.txt:ro
+   environment:
+     - YTDLP_COOKIES=/cookies.txt
+   ```
+
+**Caducan.** Cuentan semanas, no meses, y cuando expiran vuelve el mismo error.
+Un archivo que no existe se registra en el log en vez de ignorarse en silencio,
+porque una ruta mal escrita se parece demasiado al bloqueo que intenta resolver.
+
+En un equipo de escritorio existe además `YTDLP_COOKIES_FROM_BROWSER=chrome`
+(o `firefox:default`), que las lee del navegador sin exportar nada. No sirve en
+un servidor: no hay navegador del que leerlas.
+
+La otra opción real es un **proxy residencial** de pago. Fiable y sin
+mantenimiento manual, pero cuesta dinero.
 
 ---
 
